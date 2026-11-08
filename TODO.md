@@ -4,6 +4,37 @@
   - New repro detail (2026-10-04): crashes on the first stream start after opening the app, but works fine on the second attempt right after the crash-triggered restart. Fits the memory-pressure theory — a crash kills/evicts whatever was eating RAM, so the retry has more headroom. Worth checking free memory right at the first-attempt crash vs. right before the successful second attempt next time it's reproduced.
   - Confirmed 2026-10-04 (no active crash to analyze at the time, just a baseline check): Netflix-kill-on-launch is still holding (no netflix process present while F1TV was running). YouTube and LG Channels are still preloaded in the background as before (YouTube respawns if killed, LG Channels is permanently stuck in uninterruptible D-state and can't be killed at all). Free memory was already tight at idle (110MB free / 501MB swap used, ~15 minutes after a TV reboot) even with Netflix absent — the remaining memory pressure isn't just Netflix.
 
+### Recording evidence for the next crash (planned 2026-11-08)
+
+Nothing on the TV currently records why the app dropped to the home screen.
+
+**Already available, TV syslog (since 2026-11-08):** Glasshouse forwards the
+TV's system log, its own log and the kernel log to the PiKVM receiver
+(`ssh pikvm`, `/var/lib/docker/appdata/syslog-receiver/logs/lgtv/YYYY-MM-DD.log`,
+UTC). Note the crash time, then grep a few minutes around it for:
+- `Killed process` / `Out of memory` (kernel OOM kill; also an "LG TV: OOM
+  kill" push to the OnePlus);
+- `sam: SAM NL_APP_LAUNCH_BEGIN` (Netflix/YouTube preloads right before,
+  home screen right after);
+- `kernel: de ... ERR` / `WAR` (video decoder/display engine errors).
+HA's history of `sensor.lg_g5_active_app` shows the exact moment F1TV left
+the foreground. Limits: no app-close/crash reason and nothing from inside
+the page in that log; LG's faultmanager dumps (`/var/spool/faultmanager/crash/`)
+don't seem to catch these crashes.
+
+**To build** (full plan in `f1tv-gpradio-webos` TODO.md, same approach):
+1. `loginfill.py` also sends its log lines as RFC 5424 UDP to the PiKVM
+   receiver (host `lgtv`, app `f1tv`); server read from a config file the
+   lgtv playbook deploys, never hardcoded in this public repo.
+2. Keep `loginfill.py`'s CDP connection open after filling and subscribe to
+   `Inspector.targetCrashed` / `Inspector.detached` (reason), logging
+   `MemAvailable`, swap and the top 5 processes by RSS at that moment. This
+   answers the earlier "free memory at the first-attempt crash" question
+   automatically.
+3. Injected page JS reports `window.onerror`, `unhandledrejection` and the
+   video element's `error` (`MediaError.code`), `stalled`, `waiting`.
+4. Optional: HA push "LG TV: F1TV crashed" on a real crash.
+
 ### Handoff prompt for a fresh session to pick this up
 
 Paste the following into a new Claude Code session (any model, written with Opus
